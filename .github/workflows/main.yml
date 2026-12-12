@@ -1,0 +1,143 @@
+name: Construire INBTP Secrétariat (APK et EXE)
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Localiser le projet (extrait automatiquement un ZIP déposé à la racine)
+        shell: bash
+        run: |
+          if [ ! -f package.json ]; then
+            Z=$(ls -1 ./*.zip 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$Z" ]; then
+              echo "package.json absent : extraction de $Z"
+              PY=$(command -v python3 || command -v python)
+              rm -rf "$RUNNER_TEMP/proj" && mkdir -p "$RUNNER_TEMP/proj"
+              "$PY" -m zipfile -e "$Z" "$RUNNER_TEMP/proj"
+              P=$(find "$RUNNER_TEMP/proj" -maxdepth 3 -name package.json -not -path '*/node_modules/*' | head -n 1)
+              if [ -n "$P" ]; then cp -a "$(dirname "$P")"/. . ; fi
+            fi
+          fi
+          if [ ! -f package.json ]; then
+            echo "::error::package.json introuvable. Décompressez le zip sur votre appareil puis envoyez son CONTENU (package.json, site/, electron/, capacitor.config.json, .github/) à la racine du dépôt."
+            ls -la
+            exit 1
+          fi
+          echo "Projet trouvé :" && ls
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Identité propre au Secrétariat (ne remplace pas le logiciel de l'assistant)
+        shell: bash
+        run: |
+          node <<'JS'
+          const fs = require("fs");
+          const lire = f => JSON.parse(fs.readFileSync(f, "utf8"));
+          const ecrire = (f, o) => fs.writeFileSync(f, JSON.stringify(o, null, 2));
+          const p = lire("package.json");
+          p.name = "inbtp-secretariat";
+          p.productName = p.build.productName = "INBTP Secretariat";
+          p.build.appId = "cd.inbtp.secretariat";
+          p.build.nsis.artifactName = "INBTP-Secretariat-Setup-${version}.${ext}";
+          ecrire("package.json", p);
+          const c = lire("capacitor.config.json");
+          c.appId = "cd.inbtp.secretariat";
+          c.appName = "INBTP Secretariat";
+          ecrire("capacitor.config.json", c);
+          JS
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Installer Capacitor et créer le projet Android
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add android
+          npx cap sync android
+      - name: Bloquer captures d'écran et enregistrement dans l'APK (FLAG_SECURE)
+        run: |
+          F=$(find android/app/src/main/java -name MainActivity.java | head -n 1)
+          test -n "$F" || { echo "::error::MainActivity.java introuvable"; exit 1; }
+          PKG=$(grep -m1 '^package ' "$F")
+          cat > "$F" <<EOF
+          $PKG
+
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+              }
+          }
+          EOF
+          cat "$F"
+      - name: Icônes (reprend site/icon-512.png)
+        run: |
+          for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            for f in ic_launcher.png ic_launcher_round.png ic_launcher_foreground.png; do cp site/icon-512.png android/app/src/main/res/$d/$f 2>/dev/null || true; done
+          done
+      - name: Compiler l'APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: INBTP-Secretariat-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Localiser le projet (extrait automatiquement un ZIP déposé à la racine)
+        shell: bash
+        run: |
+          if [ ! -f package.json ]; then
+            Z=$(ls -1 ./*.zip 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$Z" ]; then
+              echo "package.json absent : extraction de $Z"
+              PY=$(command -v python3 || command -v python)
+              rm -rf "$RUNNER_TEMP/proj" && mkdir -p "$RUNNER_TEMP/proj"
+              "$PY" -m zipfile -e "$Z" "$RUNNER_TEMP/proj"
+              P=$(find "$RUNNER_TEMP/proj" -maxdepth 3 -name package.json -not -path '*/node_modules/*' | head -n 1)
+              if [ -n "$P" ]; then cp -a "$(dirname "$P")"/. . ; fi
+            fi
+          fi
+          if [ ! -f package.json ]; then
+            echo "::error::package.json introuvable. Décompressez le zip sur votre appareil puis envoyez son CONTENU (package.json, site/, electron/, capacitor.config.json, .github/) à la racine du dépôt."
+            ls -la
+            exit 1
+          fi
+          echo "Projet trouvé :" && ls
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Identité propre au Secrétariat (ne remplace pas le logiciel de l'assistant)
+        shell: bash
+        run: |
+          node <<'JS'
+          const fs = require("fs");
+          const lire = f => JSON.parse(fs.readFileSync(f, "utf8"));
+          const ecrire = (f, o) => fs.writeFileSync(f, JSON.stringify(o, null, 2));
+          const p = lire("package.json");
+          p.name = "inbtp-secretariat";
+          p.productName = p.build.productName = "INBTP Secretariat";
+          p.build.appId = "cd.inbtp.secretariat";
+          p.build.nsis.artifactName = "INBTP-Secretariat-Setup-${version}.${ext}";
+          ecrire("package.json", p);
+          const c = lire("capacitor.config.json");
+          c.appId = "cd.inbtp.secretariat";
+          c.appName = "INBTP Secretariat";
+          ecrire("capacitor.config.json", c);
+          JS
+      - run: npm install --no-audit --no-fund
+      - run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: INBTP-Secretariat-EXE
+          path: dist/*.exe
+          
